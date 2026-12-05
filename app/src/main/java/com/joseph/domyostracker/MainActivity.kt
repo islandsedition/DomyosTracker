@@ -26,6 +26,7 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.*
+import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
 import androidx.health.connect.client.units.Velocity
@@ -75,7 +76,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Build clean UI programmatically (no extra XML files needed)
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -203,7 +203,6 @@ class MainActivity : AppCompatActivity() {
         val flags = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
         var offset = 2
 
-        // Bit 0 == 0 means Instantaneous Speed is present (uint16, 0.01 km/h resolution)
         if ((flags and 0x01) == 0 && data.size >= offset + 2) {
             val rawSpeed = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
             currentSpeedKmh = rawSpeed * 0.01
@@ -212,9 +211,7 @@ class MainActivity : AppCompatActivity() {
                 speedSamples.add(SpeedRecord.Sample(Instant.now(), Velocity.kilometersPerHour(currentSpeedKmh)))
             }
         }
-        // Bit 1 == 1: Average Speed (skip 2 bytes)
         if ((flags and 0x02) != 0) offset += 2
-        // Bit 2 == 1: Total Distance (uint24, meters)
         if ((flags and 0x04) != 0 && data.size >= offset + 3) {
             val dist = (data[offset].toInt() and 0xFF) or
                     ((data[offset + 1].toInt() and 0xFF) shl 8) or
@@ -222,25 +219,17 @@ class MainActivity : AppCompatActivity() {
             totalDistanceMeters = dist.toDouble()
             offset += 3
         }
-        // Bit 3 == 1: Inclination (skip 4 bytes)
         if ((flags and 0x08) != 0) offset += 4
-        // Bit 4 == 1: Elevation Gain (skip 4 bytes)
         if ((flags and 0x10) != 0) offset += 4
-        // Bit 5 == 1: Instantaneous Pace (skip 2 bytes)
         if ((flags and 0x20) != 0) offset += 2
-        // Bit 6 == 1: Average Pace (skip 2 bytes)
         if ((flags and 0x40) != 0) offset += 2
-        // Bit 7 == 1: Expended Energy (uint16 total kcal + 2 bytes/hr + 1 byte/min)
         if ((flags and 0x80) != 0 && data.size >= offset + 2) {
             val kcal = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
             totalCaloriesKcal = kcal.toDouble()
             offset += 5
         }
-        // Bit 8 == 1: Heart Rate (skip 1 byte)
         if ((flags and 0x100) != 0) offset += 1
-        // Bit 9 == 1: Metabolic Equivalent (skip 1 byte)
         if ((flags and 0x200) != 0) offset += 1
-        // Bit 10 == 1: Elapsed Time (uint16, seconds)
         if ((flags and 0x400) != 0 && data.size >= offset + 2) {
             elapsedSeconds = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
         }
@@ -265,11 +254,10 @@ class MainActivity : AppCompatActivity() {
         val start = sessionStartTime ?: Instant.now().minusSeconds(60)
         val end = Instant.now()
         val zone = ZoneOffset.systemDefault().rules.getOffset(start)
+        val metadata = Metadata.activelyRecorded()
 
-        // 1. Save permanent CSV row to Downloads/Domyos_Workouts.csv
         saveCsvRow(start, elapsedSeconds, totalDistanceMeters, totalCaloriesKcal)
 
-        // 2. Write directly to Health Connect
         lifecycleScope.launch {
             try {
                 val records = mutableListOf<Record>(
@@ -278,18 +266,46 @@ class MainActivity : AppCompatActivity() {
                         startZoneOffset = zone,
                         endTime = end,
                         endZoneOffset = zone,
+                        metadata = metadata,
                         exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL,
                         title = "Domyos Treadmill Session"
                     )
                 )
                 if (totalDistanceMeters > 0) {
-                    records.add(DistanceRecord(start, zone, end, zone, Length.meters(totalDistanceMeters)))
+                    records.add(
+                        DistanceRecord(
+                            startTime = start,
+                            startZoneOffset = zone,
+                            endTime = end,
+                            endZoneOffset = zone,
+                            metadata = metadata,
+                            distance = Length.meters(totalDistanceMeters)
+                        )
+                    )
                 }
                 if (totalCaloriesKcal > 0) {
-                    records.add(TotalCaloriesBurnedRecord(start, zone, end, zone, Energy.kilocalories(totalCaloriesKcal)))
+                    records.add(
+                        TotalCaloriesBurnedRecord(
+                            startTime = start,
+                            startZoneOffset = zone,
+                            endTime = end,
+                            endZoneOffset = zone,
+                            metadata = metadata,
+                            energy = Energy.kilocalories(totalCaloriesKcal)
+                        )
+                    )
                 }
                 if (speedSamples.isNotEmpty()) {
-                    records.add(SpeedRecord(start, zone, end, zone, speedSamples))
+                    records.add(
+                        SpeedRecord(
+                            startTime = start,
+                            startZoneOffset = zone,
+                            endTime = end,
+                            endZoneOffset = zone,
+                            metadata = metadata,
+                            samples = speedSamples
+                        )
+                    )
                 }
 
                 healthConnectClient?.insertRecords(records)
