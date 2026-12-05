@@ -7,6 +7,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -26,6 +27,7 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.*
+import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
@@ -254,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         val start = sessionStartTime ?: Instant.now().minusSeconds(60)
         val end = Instant.now()
         val zone = ZoneOffset.systemDefault().rules.getOffset(start)
-        val metadata = Metadata.activelyRecorded()
+        val metadata = Metadata.activelyRecorded(device = Device(type = Device.TYPE_UNKNOWN))
 
         saveCsvRow(start, elapsedSeconds, totalDistanceMeters, totalCaloriesKcal)
 
@@ -331,8 +333,12 @@ class MainActivity : AppCompatActivity() {
         if (cursor != null && cursor.moveToFirst()) {
             val id = cursor.getLong(0)
             cursor.close()
-            val uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
-            resolver.openOutputStream(uri, "wa")?.use { it.write(csvLine.toByteArray()) }
+            val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+            val existingBytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+            resolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(existingBytes)
+                out.write(csvLine.toByteArray())
+            }
         } else {
             cursor?.close()
             val values = ContentValues().apply {
@@ -342,7 +348,7 @@ class MainActivity : AppCompatActivity() {
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             uri?.let {
-                resolver.openOutputStream(it)?.use { out ->
+                resolver.openOutputStream(it, "wt")?.use { out ->
                     out.write("Date,Duration_Sec,Distance_Meters,Calories_Kcal\n$csvLine".toByteArray())
                 }
             }
