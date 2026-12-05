@@ -21,6 +21,7 @@
         android:theme="@style/Theme.MaterialComponents.DayNight.DarkActionBar">
 
         <activity
+            android:screenOrientation="portrait"
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
