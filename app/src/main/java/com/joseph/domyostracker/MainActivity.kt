@@ -38,6 +38,7 @@ import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.*
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -92,7 +93,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         statsText = TextView(this).apply {
-            text = "Speed: 0.0 km/h\nDistance: 0 m\nCalories: 0 kcal\nTime: 00:00"
+            text = "Speed: 0.0 km/h\nDistance: 0 m (0.00 km)\nCalories: 0 kcal\nTime: 00:00"
             textSize = 24f
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, 48)
@@ -236,13 +237,17 @@ class MainActivity : AppCompatActivity() {
             elapsedSeconds = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
         }
 
+        // Round distance to nearest 10m increment to match RUN100 console behavior
+        val displayMeters = ((totalDistanceMeters / 10.0).roundToInt() * 10)
+        val displayKm = displayMeters / 1000.0
         val mins = elapsedSeconds / 60
         val secs = elapsedSeconds % 60
+
         runOnUiThread {
             statsText.text = String.format(
                 Locale.US,
-                "Speed: %.1f km/h\nDistance: %.0f m\nCalories: %.0f kcal\nTime: %02d:%02d",
-                currentSpeedKmh, totalDistanceMeters, totalCaloriesKcal, mins, secs
+                "Speed: %.1f km/h\nDistance: %d m (%.2f km)\nCalories: %.0f kcal\nTime: %02d:%02d",
+                currentSpeedKmh, displayMeters, displayKm, totalCaloriesKcal, mins, secs
             )
         }
     }
@@ -254,7 +259,8 @@ class MainActivity : AppCompatActivity() {
         bluetoothGatt = null
 
         val start = sessionStartTime ?: Instant.now().minusSeconds(60)
-        val end = Instant.now()
+        val now = Instant.now()
+        val end = if (now.isAfter(start)) now else start.plusSeconds(1)
         val zone = ZoneOffset.systemDefault().rules.getOffset(start)
         val metadata = Metadata.activelyRecorded(device = Device(type = Device.TYPE_UNKNOWN))
 
