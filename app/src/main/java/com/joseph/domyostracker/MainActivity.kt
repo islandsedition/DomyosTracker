@@ -13,6 +13,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +28,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -125,70 +129,161 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun roundedBg(fillColor: Int, radiusPx: Float, strokeColor: Int? = null): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(fillColor)
+            if (strokeColor != null) {
+                setStroke(2, strokeColor)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this).apply {
+        val scrollView = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F4F7F6"))
+            isFillViewport = true
+        }
+
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(44, 48, 44, 48)
+        }
+
+        val titleText = TextView(this).apply {
+            text = "FTMS Treadmill Sync"
+            textSize = 24f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(Color.parseColor("#111827"))
             gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
+            setPadding(0, 0, 0, 12)
         }
 
         val savedName = getSavedDeviceName()
         statusText = TextView(this).apply {
-            text = if (savedName != null) "Ready (Saved: $savedName)" else "Status: Ready to Connect"
-            textSize = 18f
+            text = if (savedName != null) "Ready · Saved: $savedName" else "Ready · No subscription, local-first"
+            textSize = 14f
+            setTextColor(Color.parseColor("#0F766E"))
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 20)
+            background = roundedBg(Color.parseColor("#E6F4F1"), 48f)
+            setPadding(32, 14, 32, 14)
+        }
+
+        val statsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = roundedBg(Color.WHITE, 36f, Color.parseColor("#E5E7EB"))
+            setPadding(36, 36, 36, 36)
         }
 
         statsText = TextView(this).apply {
             text = formatStats()
-            textSize = 22f
+            textSize = 20f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#111827"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 28)
+            setLineSpacing(10f, 1.15f)
         }
+        statsCard.addView(statsText)
 
         connectBtn = Button(this).apply {
             text = if (getSavedDeviceAddress() != null) {
-                "1. Connect / Pick Treadmill"
+                "Connect / Pick Treadmill"
             } else {
-                "1. Scan & Connect Treadmill"
+                "Scan & Connect Treadmill"
             }
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = roundedBg(Color.parseColor("#0F766E"), 32f)
+            setPadding(32, 28, 32, 28)
             setOnClickListener { checkPermissionsAndStartScan() }
         }
 
         saveBtn = Button(this).apply {
-            text = "2. Finish & Save (HC + CSV)"
+            text = "Finish & Save (Health Connect + CSV)"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#0F766E"))
+            background = roundedBg(Color.parseColor("#E6F4F1"), 32f, Color.parseColor("#99F6E4"))
+            setPadding(28, 24, 28, 24)
             isEnabled = false
+            alpha = 0.55f
             setOnClickListener { finishAndSaveWorkout() }
         }
 
+        val secondaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
         shareCsvBtn = Button(this).apply {
-            text = "Share Domyos_Workouts.csv"
+            text = "Share CSV"
+            textSize = 13f
+            setTextColor(Color.parseColor("#111827"))
+            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#D1D5DB"))
+            setPadding(24, 18, 24, 18)
             setOnClickListener { shareWorkoutCsv() }
         }
 
         backupGuideBtn = Button(this).apply {
-            text = "Self-Backup Guide & Export"
+            text = "Backup Guide"
+            textSize = 13f
+            setTextColor(Color.parseColor("#111827"))
+            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#D1D5DB"))
+            setPadding(24, 18, 24, 18)
             setOnClickListener { showBackupGuideDialog() }
         }
 
         versionInfoBtn = Button(this).apply {
-            text = "Version & Upgrade Info"
+            text = "v1.0 & Upgrade"
+            textSize = 13f
+            setTextColor(Color.parseColor("#4B5563"))
+            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#D1D5DB"))
+            setPadding(24, 18, 24, 18)
             setOnClickListener { showVersionUpgradeDialog() }
         }
 
-        layout.addView(statusText)
-        layout.addView(statsText)
-        layout.addView(connectBtn)
-        layout.addView(saveBtn)
-        layout.addView(shareCsvBtn)
-        layout.addView(backupGuideBtn)
-        layout.addView(versionInfoBtn)
-        setContentView(layout)
+        val spacerSmall = { widthDp: Int, heightDp: Int ->
+            android.view.View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    (widthDp * resources.displayMetrics.density).roundToInt(),
+                    (heightDp * resources.displayMetrics.density).roundToInt()
+                )
+            }
+        }
+
+        secondaryRow.addView(shareCsvBtn)
+        secondaryRow.addView(spacerSmall(10, 1))
+        secondaryRow.addView(backupGuideBtn)
+        secondaryRow.addView(spacerSmall(10, 1))
+        secondaryRow.addView(versionInfoBtn)
+
+        root.addView(titleText)
+        root.addView(statusText)
+        root.addView(spacerSmall(1, 20))
+        root.addView(statsCard)
+        root.addView(spacerSmall(1, 20))
+        root.addView(connectBtn)
+        root.addView(spacerSmall(1, 12))
+        root.addView(saveBtn)
+        root.addView(spacerSmall(1, 16))
+        root.addView(secondaryRow)
+
+        scrollView.addView(root)
+        setContentView(scrollView)
 
         initHealthConnect()
+    }
+
+    private fun setSaveEnabledState(enabled: Boolean) {
+        saveBtn.isEnabled = enabled
+        saveBtn.alpha = if (enabled) 1.0f else 0.55f
     }
 
     override fun onDestroy() {
@@ -233,7 +328,7 @@ class MainActivity : AppCompatActivity() {
 
             1. Save a Copy Anywhere: Tap "Save Backup Copy Now" to write a snapshot to any local folder or cloud storage provider picker on your device.
             2. Personal Cloud / Own Server: Use your own Google Drive, Nextcloud, OneDrive, or Syncthing / NAS folder sync app to mirror your backup folder automatically.
-            3. Quick Share: Use "Share Domyos_Workouts.csv" to send the master CSV to email, chat, or a computer.
+            3. Quick Share: Use "Share CSV" to send the master CSV to email, chat, or a computer.
         """.trimIndent()
 
         AlertDialog.Builder(this)
@@ -263,7 +358,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else {
-            statusText.text = "Health Connect unavailable (CSV still works)"
+            statusText.text = "Health Connect unavailable · CSV still active"
         }
     }
 
@@ -307,7 +402,7 @@ class MainActivity : AppCompatActivity() {
         val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val adapter = bluetoothManager.adapter
         if (adapter == null || !adapter.isEnabled) {
-            statusText.text = "Please turn on Bluetooth first."
+            statusText.text = "Turn on Bluetooth to connect"
             Toast.makeText(this, "Bluetooth is off", Toast.LENGTH_SHORT).show()
             return
         }
@@ -319,7 +414,7 @@ class MainActivity : AppCompatActivity() {
     private fun startBleScan(adapter: BluetoothAdapter) {
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
-            statusText.text = "BLE scanner unavailable on this device."
+            statusText.text = "BLE scanner unavailable"
             return
         }
 
@@ -331,7 +426,7 @@ class MainActivity : AppCompatActivity() {
         isScanning = true
 
         val savedAddr = getSavedDeviceAddress()
-        statusText.text = "Scanning for FTMS treadmills..."
+        statusText.text = "Scanning nearby FTMS treadmills..."
 
         val listView = ListView(this).apply {
             scanAdapter = ArrayAdapter(
@@ -358,7 +453,7 @@ class MainActivity : AppCompatActivity() {
             .setView(listView)
             .setNegativeButton("Cancel") { _, _ ->
                 stopBleScan()
-                statusText.text = "Scan cancelled."
+                statusText.text = "Scan cancelled"
             }
             .setOnDismissListener {
                 if (isScanning) stopBleScan()
@@ -421,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         speedSamples.clear()
         runOnUiThread {
             statsText.text = formatStats()
-            statusText.text = "Connecting to $name..."
+            statusText.text = "Connecting · $name"
             connectBtn.isEnabled = false
         }
         bluetoothGatt = device.connectGatt(this, false, gattCallback)
@@ -435,15 +530,15 @@ class MainActivity : AppCompatActivity() {
                 speedSamples.clear()
                 setKeepScreenOn(true)
                 runOnUiThread {
-                    statusText.text = "Connected! Start walking or running."
+                    statusText.text = "Live · Screen awake"
                     connectBtn.isEnabled = false
-                    saveBtn.isEnabled = true
+                    setSaveEnabledState(true)
                 }
                 gatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 setKeepScreenOn(false)
                 runOnUiThread {
-                    statusText.text = "Disconnected."
+                    statusText.text = "Disconnected"
                     connectBtn.isEnabled = true
                 }
             }
@@ -535,7 +630,7 @@ class MainActivity : AppCompatActivity() {
 
         return String.format(
             Locale.US,
-            "Speed: %.1f km/h (%s)\nIncline: %.1f%%\nDistance: %d m (%.2f km)\nCalories: %.0f kcal\nTime: %02d:%02d",
+            "SPEED     %.1f km/h\nPACE      %s\nINCLINE   %.1f%%\nDISTANCE  %d m (%.2f km)\nCALORIES  %.0f kcal\nTIME      %02d:%02d",
             currentSpeedKmh, paceText, currentInclinePercent, displayMeters, displayKm, totalCaloriesKcal, mins, secs
         )
     }
@@ -558,8 +653,8 @@ class MainActivity : AppCompatActivity() {
 
         val client = healthConnectClient
         if (client == null) {
-            statusText.text = "CSV saved! (Health Connect not available)"
-            saveBtn.isEnabled = false
+            statusText.text = "CSV saved · Health Connect unavailable"
+            setSaveEnabledState(false)
             connectBtn.isEnabled = true
             return
         }
@@ -616,15 +711,15 @@ class MainActivity : AppCompatActivity() {
 
                 client.insertRecords(records)
                 statusText.text = if (csvUri != null) {
-                    "Saved to Health Connect & CSV!"
+                    "Saved · Health Connect & CSV"
                 } else {
-                    "Saved to Health Connect!"
+                    "Saved · Health Connect"
                 }
-                saveBtn.isEnabled = false
+                setSaveEnabledState(false)
                 connectBtn.isEnabled = true
             } catch (e: Exception) {
-                statusText.text = "CSV Saved! Health Connect error: ${e.message}"
-                saveBtn.isEnabled = false
+                statusText.text = "CSV saved · HC error: ${e.message}"
+                setSaveEnabledState(false)
                 connectBtn.isEnabled = true
             }
         }
