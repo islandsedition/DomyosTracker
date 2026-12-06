@@ -17,8 +17,17 @@
     </queries>
 
     <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:label="STRIDE // FTMS"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AppCompat.Light.NoActionBar">
         android:label="Domyos Tracker"
         android:theme="@style/Theme.MaterialComponents.DayNight.DarkActionBar">
+
+        </application>
+</manifest>
 
         <activity
             android:screenOrientation="portrait"
