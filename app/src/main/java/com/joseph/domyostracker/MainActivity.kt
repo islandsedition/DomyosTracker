@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private val PREFS_NAME = "domyos_tracker_prefs"
     private val KEY_LAST_DEVICE_ADDR = "last_device_address"
     private val KEY_LAST_DEVICE_NAME = "last_device_name"
+    private val KEY_PRIOR_MAJOR_OWNED = "prior_major_version_owned"
 
     private lateinit var statusText: TextView
     private lateinit var statsText: TextView
@@ -64,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var saveBtn: Button
     private lateinit var shareCsvBtn: Button
     private lateinit var backupGuideBtn: Button
+    private lateinit var versionInfoBtn: Button
 
     private var bluetoothGatt: BluetoothGatt? = null
     private var bleScanner: BluetoothLeScanner? = null
@@ -137,14 +139,14 @@ class MainActivity : AppCompatActivity() {
             text = if (savedName != null) "Ready (Saved: $savedName)" else "Status: Ready to Connect"
             textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 24)
+            setPadding(0, 0, 0, 20)
         }
 
         statsText = TextView(this).apply {
             text = formatStats()
             textSize = 22f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 32)
+            setPadding(0, 0, 0, 28)
         }
 
         connectBtn = Button(this).apply {
@@ -172,12 +174,18 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showBackupGuideDialog() }
         }
 
+        versionInfoBtn = Button(this).apply {
+            text = "Version & Upgrade Info"
+            setOnClickListener { showVersionUpgradeDialog() }
+        }
+
         layout.addView(statusText)
         layout.addView(statsText)
         layout.addView(connectBtn)
         layout.addView(saveBtn)
         layout.addView(shareCsvBtn)
         layout.addView(backupGuideBtn)
+        layout.addView(versionInfoBtn)
         setContentView(layout)
 
         initHealthConnect()
@@ -187,6 +195,36 @@ class MainActivity : AppCompatActivity() {
         stopBleScan()
         setKeepScreenOn(false)
         super.onDestroy()
+    }
+
+    private fun showVersionUpgradeDialog() {
+        val versionName = packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        val priorOwned = getPrefs().getBoolean(KEY_PRIOR_MAJOR_OWNED, true)
+        val tierStatus = if (priorOwned) {
+            "Eligible for ~30% prior-version major upgrade discount"
+        } else {
+            "Standard new-release pricing"
+        }
+
+        val message = """
+            Installed Build: v$versionName (Zero-Cloud / Local-First)
+            Licensing Model: One-time purchase per major release (no subscription). Future major versions can offer a ~30% discounted upgrade path for prior major-version buyers.
+            Local Test Flag: $tierStatus
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Version & Major Upgrade Policy")
+            .setMessage(message)
+            .setPositiveButton("Toggle Test Upgrade Flag") { _, _ ->
+                getPrefs().edit().putBoolean(KEY_PRIOR_MAJOR_OWNED, !priorOwned).apply()
+                Toast.makeText(
+                    this,
+                    if (!priorOwned) "Test flag set: 30% upgrade eligible" else "Test flag set: standard pricing",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun showBackupGuideDialog() {
