@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
             cornerRadius = radiusPx
             setColor(fillColor)
             if (strokeColor != null) {
-                setStroke(2, strokeColor)
+                setStroke(3, strokeColor)
             }
         }
     }
@@ -144,7 +144,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         val scrollView = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#F4F7F6"))
+            setBackgroundColor(Color.parseColor("#EEF6F4"))
             isFillViewport = true
         }
 
@@ -154,40 +154,53 @@ class MainActivity : AppCompatActivity() {
             setPadding(44, 48, 44, 48)
         }
 
-        val titleText = TextView(this).apply {
-            text = "FTMS Treadmill Sync"
-            textSize = 24f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(Color.parseColor("#111827"))
+        val heroBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 12)
+            background = roundedBg(Color.parseColor("#0D9488"), 36f)
+            setPadding(32, 32, 32, 32)
+        }
+
+        val titleText = TextView(this).apply {
+            text = "STRIDE // FTMS"
+            textSize = 24f
+            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
         }
 
         val savedName = getSavedDeviceName()
         statusText = TextView(this).apply {
-            text = if (savedName != null) "Ready · Saved: $savedName" else "Ready · No subscription, local-first"
-            textSize = 14f
-            setTextColor(Color.parseColor("#0F766E"))
+            text = if (savedName != null) "Ready · $savedName" else "Ready · Zero Cloud · Local CSV"
+            textSize = 13f
+            setTextColor(Color.parseColor("#CCFBF1"))
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = roundedBg(Color.parseColor("#E6F4F1"), 48f)
-            setPadding(32, 14, 32, 14)
+            background = roundedBg(Color.parseColor("#115E59"), 40f)
+            setPadding(28, 12, 28, 12)
         }
+
+        val bannerSpacer = android.view.View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(1, (10 * resources.displayMetrics.density).roundToInt())
+        }
+        heroBanner.addView(titleText)
+        heroBanner.addView(bannerSpacer)
+        heroBanner.addView(statusText)
 
         val statsCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            background = roundedBg(Color.WHITE, 36f, Color.parseColor("#E5E7EB"))
-            setPadding(36, 36, 36, 36)
+            background = roundedBg(Color.WHITE, 36f, Color.parseColor("#99F6E4"))
+            setPadding(36, 34, 36, 34)
         }
 
         statsText = TextView(this).apply {
             text = formatStats()
-            textSize = 20f
+            textSize = 19f
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#111827"))
-            gravity = Gravity.CENTER
-            setLineSpacing(10f, 1.15f)
+            setTextColor(Color.parseColor("#0F172A"))
+            gravity = Gravity.START
+            setLineSpacing(12f, 1.2f)
         }
         statsCard.addView(statsText)
 
@@ -206,11 +219,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         saveBtn = Button(this).apply {
-            text = "Finish & Save (Health Connect + CSV)"
+            text = "Finish & Save Session"
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor("#0F766E"))
-            background = roundedBg(Color.parseColor("#E6F4F1"), 32f, Color.parseColor("#99F6E4"))
+            background = roundedBg(Color.parseColor("#CCFBF1"), 32f, Color.parseColor("#2DD4BF"))
             setPadding(28, 24, 28, 24)
             isEnabled = false
             alpha = 0.55f
@@ -223,28 +236,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         shareCsvBtn = Button(this).apply {
-            text = "Share CSV"
+            text = "CSV"
             textSize = 13f
-            setTextColor(Color.parseColor("#111827"))
-            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#D1D5DB"))
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#0F766E"))
+            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#5EEAD4"))
             setPadding(24, 18, 24, 18)
             setOnClickListener { shareWorkoutCsv() }
         }
 
         backupGuideBtn = Button(this).apply {
-            text = "Backup Guide"
+            text = "Backup"
             textSize = 13f
-            setTextColor(Color.parseColor("#111827"))
-            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#D1D5DB"))
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#0F766E"))
+            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#5EEAD4"))
             setPadding(24, 18, 24, 18)
             setOnClickListener { showBackupGuideDialog() }
         }
 
         versionInfoBtn = Button(this).apply {
-            text = "v1.0 & Upgrade"
+            text = "v1.0"
             textSize = 13f
-            setTextColor(Color.parseColor("#4B5563"))
-            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#D1D5DB"))
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.parseColor("#475569"))
+            background = roundedBg(Color.WHITE, 28f, Color.parseColor("#CBD5E1"))
             setPadding(24, 18, 24, 18)
             setOnClickListener { showVersionUpgradeDialog() }
         }
@@ -264,15 +280,14 @@ class MainActivity : AppCompatActivity() {
         secondaryRow.addView(spacerSmall(10, 1))
         secondaryRow.addView(versionInfoBtn)
 
-        root.addView(titleText)
-        root.addView(statusText)
-        root.addView(spacerSmall(1, 20))
+        root.addView(heroBanner)
+        root.addView(spacerSmall(1, 18))
         root.addView(statsCard)
-        root.addView(spacerSmall(1, 20))
+        root.addView(spacerSmall(1, 18))
         root.addView(connectBtn)
         root.addView(spacerSmall(1, 12))
         root.addView(saveBtn)
-        root.addView(spacerSmall(1, 16))
+        root.addView(spacerSmall(1, 14))
         root.addView(secondaryRow)
 
         scrollView.addView(root)
@@ -328,7 +343,7 @@ class MainActivity : AppCompatActivity() {
 
             1. Save a Copy Anywhere: Tap "Save Backup Copy Now" to write a snapshot to any local folder or cloud storage provider picker on your device.
             2. Personal Cloud / Own Server: Use your own Google Drive, Nextcloud, OneDrive, or Syncthing / NAS folder sync app to mirror your backup folder automatically.
-            3. Quick Share: Use "Share CSV" to send the master CSV to email, chat, or a computer.
+            3. Quick Share: Use "CSV" to send the master CSV to email, chat, or a computer.
         """.trimIndent()
 
         AlertDialog.Builder(this)
@@ -358,7 +373,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         } else {
-            statusText.text = "Health Connect unavailable · CSV still active"
+            statusText.text = "Health Connect unavailable · CSV active"
         }
     }
 
