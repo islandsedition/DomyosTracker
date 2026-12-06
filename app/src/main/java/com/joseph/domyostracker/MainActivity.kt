@@ -434,7 +434,7 @@ class MainActivity : AppCompatActivity() {
                 android.R.layout.simple_list_item_1,
                 scanLabels
             )
-            adapter = scanAdapter
+            this.adapter = scanAdapter
             setOnItemClickListener { _, _, position, _ ->
                 if (position in scanAddresses.indices) {
                     val addr = scanAddresses[position]
