@@ -27,6 +27,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -62,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectBtn: Button
     private lateinit var saveBtn: Button
     private lateinit var shareCsvBtn: Button
+    private lateinit var backupGuideBtn: Button
 
     private var bluetoothGatt: BluetoothGatt? = null
     private var bleScanner: BluetoothLeScanner? = null
@@ -99,6 +101,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val createBackupDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { targetUri: Uri? ->
+        if (targetUri == null) return@registerForActivityResult
+        val sourceUri = findWorkoutCsvUri()
+        if (sourceUri == null) {
+            Toast.makeText(this, "No Domyos_Workouts.csv found yet to back up.", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+        try {
+            val bytes = contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+            if (bytes != null) {
+                contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
+                    out.write(bytes)
+                }
+                Toast.makeText(this, "Backup saved to selected location.", Toast.LENGTH_LONG).show()
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Backup failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -113,14 +137,14 @@ class MainActivity : AppCompatActivity() {
             text = if (savedName != null) "Ready (Saved: $savedName)" else "Status: Ready to Connect"
             textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 28)
+            setPadding(0, 0, 0, 24)
         }
 
         statsText = TextView(this).apply {
             text = formatStats()
             textSize = 22f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 40)
+            setPadding(0, 0, 0, 32)
         }
 
         connectBtn = Button(this).apply {
@@ -143,11 +167,17 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { shareWorkoutCsv() }
         }
 
+        backupGuideBtn = Button(this).apply {
+            text = "Self-Backup Guide & Export"
+            setOnClickListener { showBackupGuideDialog() }
+        }
+
         layout.addView(statusText)
         layout.addView(statsText)
         layout.addView(connectBtn)
         layout.addView(saveBtn)
         layout.addView(shareCsvBtn)
+        layout.addView(backupGuideBtn)
         setContentView(layout)
 
         initHealthConnect()
@@ -157,6 +187,31 @@ class MainActivity : AppCompatActivity() {
         stopBleScan()
         setKeepScreenOn(false)
         super.onDestroy()
+    }
+
+    private fun showBackupGuideDialog() {
+        val guideText = """
+            This app uses zero cloud servers and no subscriptions. Your CSV stays yours:
+
+            1. Save a Copy Anywhere: Tap "Save Backup Copy Now" to write a snapshot to any local folder or cloud storage provider picker on your device.
+            2. Personal Cloud / Own Server: Use your own Google Drive, Nextcloud, OneDrive, or Syncthing / NAS folder sync app to mirror your backup folder automatically.
+            3. Quick Share: Use "Share Domyos_Workouts.csv" to send the master CSV to email, chat, or a computer.
+        """.trimIndent()
+
+        AlertDialog.Builder(this)
+            .setTitle("Own-Device & Own-Cloud Backup Guide")
+            .setMessage(guideText)
+            .setPositiveButton("Save Backup Copy Now") { _, _ ->
+                if (findWorkoutCsvUri() == null) {
+                    Toast.makeText(this, "Complete a workout first to create Domyos_Workouts.csv.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                    createBackupDocumentLauncher.launch("Domyos_Workouts_Backup_$stamp.csv")
+                }
+            }
+            .setNeutralButton("Share CSV") { _, _ -> shareWorkoutCsv() }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun initHealthConnect() {
@@ -308,7 +363,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Auto-connect immediately if the previously used treadmill is detected
             if (savedAddr != null && addr == savedAddr) {
                 runOnUiThread { scanDialog?.dismiss() }
                 stopBleScan()
@@ -381,7 +435,6 @@ class MainActivity : AppCompatActivity() {
         val flags = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
         var offset = 2
 
-        // Bit 0 (0x01): More Data (0 = Instantaneous Speed present)
         if ((flags and 0x01) == 0 && data.size >= offset + 2) {
             val rawSpeed = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
             currentSpeedKmh = rawSpeed * 0.01
@@ -390,10 +443,8 @@ class MainActivity : AppCompatActivity() {
                 speedSamples.add(SpeedRecord.Sample(Instant.now(), Velocity.kilometersPerHour(currentSpeedKmh)))
             }
         }
-        // Bit 1 (0x02): Average Speed (uint16, 2 bytes)
         if ((flags and 0x02) != 0 && data.size >= offset + 2) offset += 2
 
-        // Bit 2 (0x04): Total Distance (uint24, 3 bytes, meters)
         if ((flags and 0x04) != 0 && data.size >= offset + 3) {
             val dist = (data[offset].toInt() and 0xFF) or
                     ((data[offset + 1].toInt() and 0xFF) shl 8) or
@@ -402,21 +453,16 @@ class MainActivity : AppCompatActivity() {
             offset += 3
         }
 
-        // Bit 3 (0x08): Inclination and Ramp Angle Setting (sint16 incline in 0.1%, sint16 ramp angle in 0.1 deg)
         if ((flags and 0x08) != 0 && data.size >= offset + 4) {
             val rawIncline = ((data[offset + 1].toInt() shl 8) or (data[offset].toInt() and 0xFF)).toShort()
             currentInclinePercent = rawIncline * 0.1
             offset += 4
         }
 
-        // Bit 4 (0x10): Elevation Gain (4 bytes)
         if ((flags and 0x10) != 0 && data.size >= offset + 4) offset += 4
-        // Bit 5 (0x20): Instantaneous Pace (1 byte)
         if ((flags and 0x20) != 0 && data.size >= offset + 1) offset += 1
-        // Bit 6 (0x40): Average Pace (1 byte)
         if ((flags and 0x40) != 0 && data.size >= offset + 1) offset += 1
 
-        // Bit 7 (0x80): Expended Energy (uint16 total kcal + uint16/uint8 fields = 5 bytes in FTMS Treadmill Data)
         if ((flags and 0x80) != 0 && data.size >= offset + 2) {
             val kcal = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
             totalCaloriesKcal = kcal.toDouble()
@@ -426,7 +472,6 @@ class MainActivity : AppCompatActivity() {
         if ((flags and 0x100) != 0 && data.size >= offset + 1) offset += 1
         if ((flags and 0x200) != 0 && data.size >= offset + 1) offset += 1
 
-        // Bit 10 (0x400): Elapsed Time (uint16 seconds, 2 bytes)
         if ((flags and 0x400) != 0 && data.size >= offset + 2) {
             elapsedSeconds = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
         }
