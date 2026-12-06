@@ -3,6 +3,7 @@ package com.joseph.domyostracker
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.*
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
@@ -10,17 +11,23 @@ import android.bluetooth.le.ScanSettings
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelUuid
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.WindowManager
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.health.connect.client.HealthConnectClient
@@ -46,16 +53,30 @@ class MainActivity : AppCompatActivity() {
     private val TREADMILL_DATA_UUID = UUID.fromString("00002acd-0000-1000-8000-00805f9b34fb")
     private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
+    private val PREFS_NAME = "domyos_tracker_prefs"
+    private val KEY_LAST_DEVICE_ADDR = "last_device_address"
+    private val KEY_LAST_DEVICE_NAME = "last_device_name"
+
     private lateinit var statusText: TextView
     private lateinit var statsText: TextView
     private lateinit var connectBtn: Button
     private lateinit var saveBtn: Button
+    private lateinit var shareCsvBtn: Button
 
     private var bluetoothGatt: BluetoothGatt? = null
+    private var bleScanner: BluetoothLeScanner? = null
+    private var isScanning = false
+    private val discoveredDevices = LinkedHashMap<String, BluetoothDevice>()
+    private var scanDialog: AlertDialog? = null
+    private var scanAdapter: ArrayAdapter<String>? = null
+    private val scanLabels = mutableListOf<String>()
+    private val scanAddresses = mutableListOf<String>()
+
     private var healthConnectClient: HealthConnectClient? = null
 
     private var sessionStartTime: Instant? = null
     private var currentSpeedKmh = 0.0
+    private var currentInclinePercent = 0.0
     private var totalDistanceMeters = 0.0
     private var totalCaloriesKcal = 0.0
     private var elapsedSeconds = 0
@@ -73,6 +94,8 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         if (granted.containsAll(healthPermissions)) {
             Toast.makeText(this, "Health Connect Linked!", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Some Health Connect permissions were not granted.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -85,38 +108,60 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 48, 48, 48)
         }
 
+        val savedName = getSavedDeviceName()
         statusText = TextView(this).apply {
-            text = "Status: Ready to Connect"
+            text = if (savedName != null) "Ready (Saved: $savedName)" else "Status: Ready to Connect"
             textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 32)
+            setPadding(0, 0, 0, 28)
         }
 
         statsText = TextView(this).apply {
-            text = "Speed: 0.0 km/h\nDistance: 0 m (0.00 km)\nCalories: 0 kcal\nTime: 00:00"
-            textSize = 24f
+            text = formatStats()
+            textSize = 22f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 48)
+            setPadding(0, 0, 0, 40)
         }
 
         connectBtn = Button(this).apply {
-            text = "1. Connect to Domyos Treadmill"
-            setOnClickListener { checkPermissionsAndScan() }
+            text = if (getSavedDeviceAddress() != null) {
+                "1. Connect / Pick Treadmill"
+            } else {
+                "1. Scan & Connect Treadmill"
+            }
+            setOnClickListener { checkPermissionsAndStartScan() }
         }
 
         saveBtn = Button(this).apply {
-            text = "2. Finish & Save to Health Connect + CSV"
+            text = "2. Finish & Save (HC + CSV)"
             isEnabled = false
             setOnClickListener { finishAndSaveWorkout() }
+        }
+
+        shareCsvBtn = Button(this).apply {
+            text = "Share Domyos_Workouts.csv"
+            setOnClickListener { shareWorkoutCsv() }
         }
 
         layout.addView(statusText)
         layout.addView(statsText)
         layout.addView(connectBtn)
         layout.addView(saveBtn)
+        layout.addView(shareCsvBtn)
         setContentView(layout)
 
-        if (HealthConnectClient.getSdkStatus(this) == HealthConnectClient.SDK_AVAILABLE) {
+        initHealthConnect()
+    }
+
+    override fun onDestroy() {
+        stopBleScan()
+        setKeepScreenOn(false)
+        super.onDestroy()
+    }
+
+    private fun initHealthConnect() {
+        val status = HealthConnectClient.getSdkStatus(this)
+        if (status == HealthConnectClient.SDK_AVAILABLE) {
             healthConnectClient = HealthConnectClient.getOrCreate(this)
             lifecycleScope.launch {
                 val granted = healthConnectClient?.permissionController?.getGrantedPermissions() ?: emptySet()
@@ -124,10 +169,37 @@ class MainActivity : AppCompatActivity() {
                     requestHealthPermissions.launch(healthPermissions)
                 }
             }
+        } else {
+            statusText.text = "Health Connect unavailable (CSV still works)"
         }
     }
 
-    private fun checkPermissionsAndScan() {
+    private fun setKeepScreenOn(keepOn: Boolean) {
+        runOnUiThread {
+            if (keepOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    private fun getPrefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun getSavedDeviceAddress(): String? = getPrefs().getString(KEY_LAST_DEVICE_ADDR, null)
+
+    private fun getSavedDeviceName(): String? = getPrefs().getString(KEY_LAST_DEVICE_NAME, null)
+
+    private fun saveLastDevice(device: BluetoothDevice) {
+        @SuppressLint("MissingPermission")
+        val name = device.name?.takeIf { it.isNotBlank() } ?: "FTMS Treadmill"
+        getPrefs().edit()
+            .putString(KEY_LAST_DEVICE_ADDR, device.address)
+            .putString(KEY_LAST_DEVICE_NAME, name)
+            .apply()
+    }
+
+    private fun checkPermissionsAndStartScan() {
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
@@ -138,28 +210,129 @@ class MainActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, perms, 101)
             return
         }
-        startBleScan()
+
+        val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val adapter = bluetoothManager.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            statusText.text = "Please turn on Bluetooth first."
+            Toast.makeText(this, "Bluetooth is off", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        startBleScan(adapter)
     }
 
     @SuppressLint("MissingPermission")
-    private fun startBleScan() {
-        val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-        val scanner = bluetoothManager.adapter?.bluetoothLeScanner ?: return
+    private fun startBleScan(adapter: BluetoothAdapter) {
+        val scanner = adapter.bluetoothLeScanner
+        if (scanner == null) {
+            statusText.text = "BLE scanner unavailable on this device."
+            return
+        }
 
-        statusText.text = "Scanning for Domyos treadmill..."
+        stopBleScan()
+        bleScanner = scanner
+        discoveredDevices.clear()
+        scanLabels.clear()
+        scanAddresses.clear()
+        isScanning = true
+
+        val savedAddr = getSavedDeviceAddress()
+        statusText.text = "Scanning for FTMS treadmills..."
+
+        val listView = ListView(this).apply {
+            scanAdapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_list_item_1,
+                scanLabels
+            )
+            adapter = scanAdapter
+            setOnItemClickListener { _, _, position, _ ->
+                if (position in scanAddresses.indices) {
+                    val addr = scanAddresses[position]
+                    val target = discoveredDevices[addr]
+                    scanDialog?.dismiss()
+                    stopBleScan()
+                    if (target != null) {
+                        connectToDevice(target)
+                    }
+                }
+            }
+        }
+
+        scanDialog = AlertDialog.Builder(this)
+            .setTitle("Select FTMS Treadmill")
+            .setView(listView)
+            .setNegativeButton("Cancel") { _, _ ->
+                stopBleScan()
+                statusText.text = "Scan cancelled."
+            }
+            .setOnDismissListener {
+                if (isScanning) stopBleScan()
+            }
+            .create()
+        scanDialog?.show()
+
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(FTMS_SERVICE_UUID)).build()
         val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
 
-        scanner.startScan(listOf(filter), settings, object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val deviceName = result.device.name ?: ""
-                if (deviceName.contains("DOMYOS", ignoreCase = true) || result.scanRecord?.serviceUuids?.contains(ParcelUuid(FTMS_SERVICE_UUID)) == true) {
-                    scanner.stopScan(this)
-                    runOnUiThread { statusText.text = "Connecting to ${deviceName.ifEmpty { "Treadmill" }}..." }
-                    bluetoothGatt = result.device.connectGatt(this@MainActivity, false, gattCallback)
+        scanner.startScan(listOf(filter), settings, scanCallback)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopBleScan() {
+        if (isScanning) {
+            try {
+                bleScanner?.stopScan(scanCallback)
+            } catch (_: Exception) {
+            }
+            isScanning = false
+        }
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        @SuppressLint("MissingPermission")
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            val device = result.device ?: return
+            val addr = device.address ?: return
+            val name = device.name?.takeIf { it.isNotBlank() } ?: "FTMS Treadmill"
+            val savedAddr = getSavedDeviceAddress()
+
+            runOnUiThread {
+                if (!discoveredDevices.containsKey(addr)) {
+                    discoveredDevices[addr] = device
+                    val tag = if (addr == savedAddr) " [Saved]" else ""
+                    scanAddresses.add(addr)
+                    scanLabels.add("$name ($addr)$tag")
+                    scanAdapter?.notifyDataSetChanged()
                 }
             }
-        })
+
+            // Auto-connect immediately if the previously used treadmill is detected
+            if (savedAddr != null && addr == savedAddr) {
+                runOnUiThread { scanDialog?.dismiss() }
+                stopBleScan()
+                connectToDevice(device)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectToDevice(device: BluetoothDevice) {
+        val name = device.name?.takeIf { it.isNotBlank() } ?: "FTMS Treadmill"
+        saveLastDevice(device)
+        currentSpeedKmh = 0.0
+        currentInclinePercent = 0.0
+        totalDistanceMeters = 0.0
+        totalCaloriesKcal = 0.0
+        elapsedSeconds = 0
+        speedSamples.clear()
+        runOnUiThread {
+            statsText.text = formatStats()
+            statusText.text = "Connecting to $name..."
+            connectBtn.isEnabled = false
+        }
+        bluetoothGatt = device.connectGatt(this, false, gattCallback)
     }
 
     @SuppressLint("MissingPermission")
@@ -168,13 +341,15 @@ class MainActivity : AppCompatActivity() {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 sessionStartTime = Instant.now()
                 speedSamples.clear()
+                setKeepScreenOn(true)
                 runOnUiThread {
-                    statusText.text = "Connected! Start walking/running."
+                    statusText.text = "Connected! Start walking or running."
                     connectBtn.isEnabled = false
                     saveBtn.isEnabled = true
                 }
                 gatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                setKeepScreenOn(false)
                 runOnUiThread {
                     statusText.text = "Disconnected."
                     connectBtn.isEnabled = true
@@ -206,15 +381,19 @@ class MainActivity : AppCompatActivity() {
         val flags = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
         var offset = 2
 
+        // Bit 0 (0x01): More Data (0 = Instantaneous Speed present)
         if ((flags and 0x01) == 0 && data.size >= offset + 2) {
             val rawSpeed = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
             currentSpeedKmh = rawSpeed * 0.01
             offset += 2
-            if (currentSpeedKmh > 0) {
+            if (currentSpeedKmh > 0.0) {
                 speedSamples.add(SpeedRecord.Sample(Instant.now(), Velocity.kilometersPerHour(currentSpeedKmh)))
             }
         }
-        if ((flags and 0x02) != 0) offset += 2
+        // Bit 1 (0x02): Average Speed (uint16, 2 bytes)
+        if ((flags and 0x02) != 0 && data.size >= offset + 2) offset += 2
+
+        // Bit 2 (0x04): Total Distance (uint24, 3 bytes, meters)
         if ((flags and 0x04) != 0 && data.size >= offset + 3) {
             val dist = (data[offset].toInt() and 0xFF) or
                     ((data[offset + 1].toInt() and 0xFF) shl 8) or
@@ -222,38 +401,66 @@ class MainActivity : AppCompatActivity() {
             totalDistanceMeters = dist.toDouble()
             offset += 3
         }
-        if ((flags and 0x08) != 0) offset += 4
-        if ((flags and 0x10) != 0) offset += 4
-        if ((flags and 0x20) != 0) offset += 2
-        if ((flags and 0x40) != 0) offset += 2
+
+        // Bit 3 (0x08): Inclination and Ramp Angle Setting (sint16 incline in 0.1%, sint16 ramp angle in 0.1 deg)
+        if ((flags and 0x08) != 0 && data.size >= offset + 4) {
+            val rawIncline = ((data[offset + 1].toInt() shl 8) or (data[offset].toInt() and 0xFF)).toShort()
+            currentInclinePercent = rawIncline * 0.1
+            offset += 4
+        }
+
+        // Bit 4 (0x10): Elevation Gain (4 bytes)
+        if ((flags and 0x10) != 0 && data.size >= offset + 4) offset += 4
+        // Bit 5 (0x20): Instantaneous Pace (1 byte)
+        if ((flags and 0x20) != 0 && data.size >= offset + 1) offset += 1
+        // Bit 6 (0x40): Average Pace (1 byte)
+        if ((flags and 0x40) != 0 && data.size >= offset + 1) offset += 1
+
+        // Bit 7 (0x80): Expended Energy (uint16 total kcal + uint16/uint8 fields = 5 bytes in FTMS Treadmill Data)
         if ((flags and 0x80) != 0 && data.size >= offset + 2) {
             val kcal = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
             totalCaloriesKcal = kcal.toDouble()
             offset += 5
         }
-        if ((flags and 0x100) != 0) offset += 1
-        if ((flags and 0x200) != 0) offset += 1
+
+        if ((flags and 0x100) != 0 && data.size >= offset + 1) offset += 1
+        if ((flags and 0x200) != 0 && data.size >= offset + 1) offset += 1
+
+        // Bit 10 (0x400): Elapsed Time (uint16 seconds, 2 bytes)
         if ((flags and 0x400) != 0 && data.size >= offset + 2) {
             elapsedSeconds = (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
         }
 
-        // Round distance to nearest 10m increment to match RUN100 console behavior
+        runOnUiThread {
+            statsText.text = formatStats()
+        }
+    }
+
+    private fun formatStats(): String {
         val displayMeters = ((totalDistanceMeters / 10.0).roundToInt() * 10)
         val displayKm = displayMeters / 1000.0
         val mins = elapsedSeconds / 60
         val secs = elapsedSeconds % 60
-
-        runOnUiThread {
-            statsText.text = String.format(
-                Locale.US,
-                "Speed: %.1f km/h\nDistance: %d m (%.2f km)\nCalories: %.0f kcal\nTime: %02d:%02d",
-                currentSpeedKmh, displayMeters, displayKm, totalCaloriesKcal, mins, secs
-            )
+        val paceText = if (currentSpeedKmh > 0.1) {
+            val paceMinPerKm = 60.0 / currentSpeedKmh
+            val pMins = paceMinPerKm.toInt()
+            val pSecs = ((paceMinPerKm - pMins) * 60.0).roundToInt() % 60
+            String.format(Locale.US, "%d:%02d /km", pMins, pSecs)
+        } else {
+            "--:-- /km"
         }
+
+        return String.format(
+            Locale.US,
+            "Speed: %.1f km/h (%s)\nIncline: %.1f%%\nDistance: %d m (%.2f km)\nCalories: %.0f kcal\nTime: %02d:%02d",
+            currentSpeedKmh, paceText, currentInclinePercent, displayMeters, displayKm, totalCaloriesKcal, mins, secs
+        )
     }
 
     @SuppressLint("MissingPermission")
     private fun finishAndSaveWorkout() {
+        stopBleScan()
+        setKeepScreenOn(false)
         bluetoothGatt?.disconnect()
         bluetoothGatt?.close()
         bluetoothGatt = null
@@ -264,7 +471,15 @@ class MainActivity : AppCompatActivity() {
         val zone = ZoneOffset.systemDefault().rules.getOffset(start)
         val metadata = Metadata.activelyRecorded(device = Device(type = Device.TYPE_UNKNOWN))
 
-        saveCsvRow(start, elapsedSeconds, totalDistanceMeters, totalCaloriesKcal)
+        val csvUri = saveCsvRow(start, elapsedSeconds, totalDistanceMeters, totalCaloriesKcal, currentInclinePercent)
+
+        val client = healthConnectClient
+        if (client == null) {
+            statusText.text = "CSV saved! (Health Connect not available)"
+            saveBtn.isEnabled = false
+            connectBtn.isEnabled = true
+            return
+        }
 
         lifecycleScope.launch {
             try {
@@ -279,7 +494,7 @@ class MainActivity : AppCompatActivity() {
                         title = "Domyos Treadmill Session"
                     )
                 )
-                if (totalDistanceMeters > 0) {
+                if (totalDistanceMeters > 0.0) {
                     records.add(
                         DistanceRecord(
                             startTime = start,
@@ -291,7 +506,7 @@ class MainActivity : AppCompatActivity() {
                         )
                     )
                 }
-                if (totalCaloriesKcal > 0) {
+                if (totalCaloriesKcal > 0.0) {
                     records.add(
                         TotalCaloriesBurnedRecord(
                             startTime = start,
@@ -316,19 +531,31 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
 
-                healthConnectClient?.insertRecords(records)
-                statusText.text = "Saved to Health Connect & Downloads CSV!"
+                client.insertRecords(records)
+                statusText.text = if (csvUri != null) {
+                    "Saved to Health Connect & CSV!"
+                } else {
+                    "Saved to Health Connect!"
+                }
                 saveBtn.isEnabled = false
                 connectBtn.isEnabled = true
             } catch (e: Exception) {
                 statusText.text = "CSV Saved! Health Connect error: ${e.message}"
+                saveBtn.isEnabled = false
+                connectBtn.isEnabled = true
             }
         }
     }
 
-    private fun saveCsvRow(start: Instant, durationSec: Int, distMeters: Double, kcal: Double) {
+    private fun saveCsvRow(
+        start: Instant,
+        durationSec: Int,
+        distMeters: Double,
+        kcal: Double,
+        maxOrLastIncline: Double
+    ): Uri? {
         val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date.from(start))
-        val csvLine = "$dateStr,$durationSec,${String.format(Locale.US, "%.1f", distMeters)},${String.format(Locale.US, "%.1f", kcal)}\n"
+        val csvLine = "$dateStr,$durationSec,${String.format(Locale.US, "%.1f", distMeters)},${String.format(Locale.US, "%.1f", kcal)},${String.format(Locale.US, "%.1f", maxOrLastIncline)}\n"
 
         val resolver = contentResolver
         val fileName = "Domyos_Workouts.csv"
@@ -345,6 +572,7 @@ class MainActivity : AppCompatActivity() {
                 out.write(existingBytes)
                 out.write(csvLine.toByteArray())
             }
+            return uri
         } else {
             cursor?.close()
             val values = ContentValues().apply {
@@ -355,9 +583,46 @@ class MainActivity : AppCompatActivity() {
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             uri?.let {
                 resolver.openOutputStream(it, "wt")?.use { out ->
-                    out.write("Date,Duration_Sec,Distance_Meters,Calories_Kcal\n$csvLine".toByteArray())
+                    out.write("Date,Duration_Sec,Distance_Meters,Calories_Kcal,Incline_Pct\n$csvLine".toByteArray())
                 }
             }
+            return uri
         }
+    }
+
+    private fun findWorkoutCsvUri(): Uri? {
+        val fileName = "Domyos_Workouts.csv"
+        val projection = arrayOf(MediaStore.Downloads._ID)
+        val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ?"
+        val cursor = contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            arrayOf(fileName),
+            null
+        ) ?: return null
+
+        cursor.use {
+            if (it.moveToFirst()) {
+                val id = it.getLong(0)
+                return ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+            }
+        }
+        return null
+    }
+
+    private fun shareWorkoutCsv() {
+        val uri = findWorkoutCsvUri()
+        if (uri == null) {
+            Toast.makeText(this, "No Domyos_Workouts.csv found in Downloads yet.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(shareIntent, "Share Domyos Workouts CSV"))
     }
 }
